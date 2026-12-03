@@ -15,7 +15,7 @@ rawlog reads the session logs of **Claude Code**, **Codex**, **OpenCode** and **
 Requires Rust 1.91 or newer.
 
 ```sh
-cargo install --path .
+cargo install --git https://github.com/Anerco/rawlog    # or, from a clone: cargo install --path .
 rawlog sync    # optional: index existing logs now rather than on the first server start
 ```
 
@@ -144,3 +144,7 @@ Measured on one machine (WSL2) with a release build.
 - Antigravity conversations are read only from SQLite `.db` files, the format the CLI uses. Other formats are skipped, and only the CLI was tested.
 - OpenCode is read from its SQLite database. Its older JSON-file storage is not read.
 - The database only grows. If you delete it, rawlog rebuilds it from the logs that still exist, which loses any history the agents have since pruned.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

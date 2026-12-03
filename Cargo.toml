@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.91"
 description = "MCP server that lets coding agents search their own session logs (Claude Code, Codex, OpenCode, Antigravity) with FTS5 and SQL"
 license = "MIT"
+repository = "https://github.com/Anerco/rawlog"
 
 [dependencies]
 rusqlite = { version = "0.43.0", features = ["bundled", "hooks", "limits"] }
