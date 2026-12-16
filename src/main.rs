@@ -23,9 +23,9 @@ Usage:
                              rawlog call sessions_search '{\"query\": \"deploy\"}'
 
 Reads Claude Code (~/.claude), Codex (~/.codex), OpenCode (~/.local/share/opencode)
-and Antigravity CLI (~/.gemini/antigravity-cli) logs.
+and Antigravity (~/.gemini/antigravity-cli, T3 Code providers) logs.
 Environment: RAWLOG_DB (index file), RAWLOG_CLAUDE_DIRS (extra Claude config dirs),
-CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_DATA_HOME.
+RAWLOG_AGY_DIRS (extra Antigravity data dirs), CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_DATA_HOME.
 ";
 
 fn main() -> ExitCode {
