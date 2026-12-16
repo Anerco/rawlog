@@ -70,7 +70,7 @@ Times are UTC, formatted `YYYY-MM-DD HH:MM:SS`.
 | Claude Code | `~/.claude/projects/*/*.jsonl`, including subagent transcripts. Also any directories in `$CLAUDE_CONFIG_DIR` and `$RAWLOG_CLAUDE_DIRS`. | byte offset |
 | Codex | Rollouts in `$CODEX_HOME/sessions` and `$CODEX_HOME/archived_sessions`. Thread names come from `session_index.jsonl`. | byte offset |
 | OpenCode | `$XDG_DATA_HOME/opencode/opencode.db` | message `seq` |
-| Antigravity CLI | `~/.gemini/antigravity-cli/conversations/*.db` (and `~/.gemini/antigravity/conversations/*.db`, if present), where each step is a protobuf blob. Titles and workspaces come from `conversation_summaries.db`. | step index |
+| Antigravity | `~/.gemini/antigravity-cli/conversations/*.db`, `~/.gemini/antigravity/conversations/*.db`, T3 Code provider dirs (`~/.t3/userdata/providers/antigravity/*/antigravity-acp/conversations/*.db`), and any `$RAWLOG_AGY_DIRS`, where each step is a protobuf blob. Titles and workspaces come from `conversation_summaries.db`. | step index |
 
 **Keeping the index current**
 
@@ -112,6 +112,7 @@ rawlog call <tool> [json]  run one tool, e.g. rawlog call sessions_search '{"que
 |---|---|---|
 | `RAWLOG_DB` | `$XDG_DATA_HOME/rawlog/rawlog.db` | Database file |
 | `RAWLOG_CLAUDE_DIRS` | none | Extra Claude Code config directories, separated by `:` |
+| `RAWLOG_AGY_DIRS` | none | Extra Antigravity data directories (containing `conversations/`), separated by `:` |
 | `CLAUDE_CONFIG_DIR` | none | Also read if set, for example when inherited from a Claude Code session started with it |
 | `CODEX_HOME` | `~/.codex` | Codex home directory |
 | `XDG_DATA_HOME` | `~/.local/share` | Where OpenCode's database and rawlog's live |

@@ -1,17 +1,16 @@
-//! Antigravity CLI (`agy`): one SQLite file per conversation in
-//! ~/.gemini/antigravity-cli/conversations (or ~/.gemini/antigravity/conversations), each
-//! step a protobuf blob. Titles and workspaces come from conversation_summaries.db next to it.
+//! Antigravity CLI (`agy`) and T3 Code's Antigravity provider: one SQLite file per
+//! conversation under `<root>/conversations`, each step a protobuf blob. Titles and
+//! workspaces come from `conversation_summaries.db` next to it.
 
 use super::{STALE, db_age, db_sig, open_ro};
 use crate::pb;
 use crate::store::{Batch, Ev, Indexer, Meta, Res, TAIL, home, utc_secs};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn sync(ix: &mut Indexer) -> rusqlite::Result<()> {
-    for app in ["antigravity-cli", "antigravity"] {
-        let root = home().join(".gemini").join(app);
+    for root in data_dirs() {
         let Ok(entries) = fs::read_dir(root.join("conversations")) else { continue };
         let mut summaries: Option<HashMap<String, Meta>> = None;
         for entry in entries.flatten() {
@@ -38,6 +37,30 @@ pub fn sync(ix: &mut Indexer) -> rusqlite::Result<()> {
         }
     }
     Ok(())
+}
+
+/// ~/.gemini/antigravity-cli, ~/.gemini/antigravity, T3 Code's isolated Antigravity
+/// provider dirs (~/.t3/userdata/providers/antigravity/*/antigravity-acp), and any
+/// $RAWLOG_AGY_DIRS.
+fn data_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![
+        home().join(".gemini").join("antigravity-cli"),
+        home().join(".gemini").join("antigravity"),
+    ];
+    let t3_providers = home().join(".t3").join("userdata").join("providers").join("antigravity");
+    if let Ok(entries) = fs::read_dir(t3_providers) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                dirs.push(entry.path().join("antigravity-acp"));
+            }
+        }
+    }
+    if let Some(extra) = std::env::var_os("RAWLOG_AGY_DIRS") {
+        dirs.extend(std::env::split_paths(&extra));
+    }
+    dirs.sort();
+    dirs.dedup();
+    dirs
 }
 
 fn read_summaries(path: &Path) -> HashMap<String, Meta> {
