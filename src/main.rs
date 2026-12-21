@@ -26,7 +26,8 @@ Reads Claude Code (~/.claude), Codex (~/.codex), OpenCode (~/.local/share/openco
 and Antigravity (~/.gemini/antigravity-cli, T3 Code providers) logs.
 Config (~/.config/rawlog/config.json, or $RAWLOG_CONFIG) decides which sessions are
 indexed: 'default', per-'agents' and per-'models' ('agent:model') rules with modes
-save/readonly/off, plus 'exclude_sessions' for individual ids.
+save/readonly/off, 'model_contains' substring rules, plus 'exclude_sessions' for
+individual ids.
 Environment: RAWLOG_DB (index file), RAWLOG_CLAUDE_DIRS (extra Claude config dirs),
 RAWLOG_AGY_DIRS (extra Antigravity data dirs), CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_DATA_HOME.
 ";

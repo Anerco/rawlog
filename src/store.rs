@@ -179,10 +179,18 @@ fn parse_mode(s: &str) -> Mode {
     }
 }
 
+/// A substring rule: any session whose model contains `contains` gets `mode`.
+#[derive(Deserialize)]
+pub struct ModelContains {
+    pub contains: String,
+    pub mode: String,
+}
+
 /// Per-harness and per-model indexing rules, read from `~/.config/rawlog/config.json`
 /// (or `$RAWLOG_CONFIG`). A missing or malformed file means everything is saved, so the
 /// feature is purely additive. Model keys are `"<agent>:<model>"` and override the
-/// agent-level rule; `exclude_sessions` names individual session ids to never index.
+/// agent-level rule; `model_contains` matches a substring of the model name;
+/// `exclude_sessions` names individual session ids to never index.
 #[derive(Deserialize, Default)]
 pub struct Config {
     #[serde(default)]
@@ -191,6 +199,8 @@ pub struct Config {
     pub agents: HashMap<String, String>,
     #[serde(default)]
     pub models: HashMap<String, String>,
+    #[serde(default)]
+    pub model_contains: Vec<ModelContains>,
     #[serde(default)]
     pub exclude_sessions: Vec<String>,
 }
@@ -206,15 +216,20 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// The mode for one session: model rule, then agent rule, then the default.
+    /// The mode for one session: model rule, then substring rule, then agent rule, then default.
     pub fn mode_for(&self, agent: &str, model: Option<&str>, session: &str) -> Mode {
         if self.exclude_sessions.iter().any(|s| s == session) {
             return Mode::Off;
         }
-        if let Some(model) = model.filter(|m| !m.is_empty())
-            && let Some(m) = self.models.get(&format!("{agent}:{model}"))
-        {
-            return parse_mode(m);
+        if let Some(model) = model.filter(|m| !m.is_empty()) {
+            if let Some(m) = self.models.get(&format!("{agent}:{model}")) {
+                return parse_mode(m);
+            }
+            for rc in &self.model_contains {
+                if !rc.contains.is_empty() && model.contains(rc.contains.as_str()) {
+                    return parse_mode(&rc.mode);
+                }
+            }
         }
         self.agents.get(agent).map_or_else(|| parse_mode(&self.default), |m| parse_mode(m))
     }
