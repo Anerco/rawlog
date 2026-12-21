@@ -40,7 +40,7 @@ pub fn sync(ix: &mut Indexer) -> rusqlite::Result<()> {
     };
     for id in todo {
         let Some(meta) = sessions.get(&id) else { continue };
-        let meta = Meta { project: meta.project.clone(), title: meta.title.clone(), parent: meta.parent.clone() };
+        let meta = Meta { project: meta.project.clone(), title: meta.title.clone(), parent: meta.parent.clone(), model: meta.model.clone() };
         ix.ingest(&format!("opencode:{id}"), 0, &id, "opencode", |cursor, _| parse(&src, &id, cursor, meta))?;
         if ix.out_of_time() {
             return Ok(()); // the watermark stays put, so the rest is picked up next time
@@ -52,12 +52,17 @@ pub fn sync(ix: &mut Indexer) -> rusqlite::Result<()> {
 /// All sessions, the ones with something new to read, and the newest message time.
 fn pending(ix: &Indexer, src: &Connection, watermark: i64) -> rusqlite::Result<(HashMap<String, Meta>, BTreeSet<String>, i64)> {
     let mut sessions = HashMap::new();
-    let mut stmt = src.prepare("SELECT id, directory, title, parent_id FROM session_v2")?;
+    let mut stmt = src.prepare("SELECT id, directory, title, parent_id, model FROM session_v2")?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let mut meta = Meta { project: r.get(1)?, parent: r.get(3)?, ..Meta::default() };
         let title: Option<String> = r.get(2)?;
         meta.title(title.as_deref().filter(|t| !t.starts_with("New session")), 1);
+        // session_v2.model is JSON: {"id":"...","providerID":"...","variant":"..."}.
+        meta.model = r
+            .get::<_, Option<String>>(4)?
+            .and_then(|m| serde_json::from_str::<Value>(&m).ok())
+            .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned));
         sessions.insert(r.get::<_, String>(0)?, meta);
     }
     let mut todo: BTreeSet<String> = sessions
