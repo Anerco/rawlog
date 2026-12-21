@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   updated TEXT,
   events INTEGER NOT NULL DEFAULT 0,
   parent TEXT,
+  model TEXT,
   title_rank INTEGER NOT NULL DEFAULT -1
 );
 CREATE INDEX IF NOT EXISTS sessions_updated ON sessions (updated);
@@ -108,6 +109,13 @@ pub fn open(busy: Duration) -> Res<Connection> {
     let conn = Connection::open(&path)?;
     conn.busy_timeout(busy)?;
     conn.execute_batch(SCHEMA)?;
+    // Migrate databases created before the model column existed.
+    let has_model: i64 = conn
+        .prepare("SELECT count(*) FROM pragma_table_info('sessions') WHERE name = 'model'")?
+        .query_row([], |r| r.get(0))?;
+    if has_model == 0 {
+        conn.execute_batch("ALTER TABLE sessions ADD COLUMN model TEXT")?;
+    }
     Ok(conn)
 }
 
@@ -361,11 +369,12 @@ fn is_recall(e: &Ev) -> bool {
 
 fn append(tx: &Transaction, session: &str, agent: &str, meta: &Meta, events: &[Ev]) -> rusqlite::Result<()> {
     tx.prepare_cached(
-        "INSERT INTO sessions (id, agent, project, parent) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO sessions (id, agent, project, parent, model) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (id) DO UPDATE SET project = coalesce(project, excluded.project),
-                                        parent = coalesce(parent, excluded.parent)",
+                                        parent = coalesce(parent, excluded.parent),
+                                        model = coalesce(model, excluded.model)",
     )?
-    .execute((session, agent, &meta.project, &meta.parent))?;
+    .execute((session, agent, &meta.project, &meta.parent, &meta.model))?;
     if !events.is_empty() {
         let mut seq: i64 = tx
             .prepare_cached("SELECT events FROM sessions WHERE id = ?1")?
