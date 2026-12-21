@@ -96,6 +96,8 @@ struct Line<'a> {
 struct Message {
     #[serde(default)]
     content: Value,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 fn parse(path: &Path, cursor: i64, state: Option<String>, parent: Option<String>) -> Res<Batch> {
@@ -121,6 +123,9 @@ fn record(l: Line, b: &mut Batch, calls: &mut Calls) {
             let Some(msg) = l.message.and_then(|m| serde_json::from_str::<Message>(m.get()).ok()) else {
                 return;
             };
+            if b.meta.model.is_none() {
+                b.meta.model = msg.model.clone();
+            }
             let said = match (&*l.ty, l.compact_summary) {
                 ("assistant", _) => "assistant",
                 (_, true) => "system",

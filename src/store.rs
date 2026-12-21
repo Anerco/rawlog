@@ -8,6 +8,7 @@
 use crate::sources;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -138,6 +139,8 @@ pub struct Meta {
     /// A title and its rank: 0 first prompt, 1 named by the harness, 2 named by the user.
     pub title: Option<(String, i64)>,
     pub parent: Option<String>,
+    /// The model that ran the session, when the source records one (Antigravity does not).
+    pub model: Option<String>,
 }
 
 impl Meta {
@@ -148,6 +151,64 @@ impl Meta {
         if self.title.as_ref().is_none_or(|(_, r)| rank >= *r) {
             self.title = Some((clip(title, 200).to_owned(), rank));
         }
+    }
+}
+
+/// How a session is treated: indexed, queryable-but-not-indexed, or not indexed at all.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Save,
+    Readonly,
+    Off,
+}
+
+fn parse_mode(s: &str) -> Mode {
+    match s.trim() {
+        "readonly" | "read_only" | "read-only" => Mode::Readonly,
+        "off" | "none" | "disabled" => Mode::Off,
+        _ => Mode::Save,
+    }
+}
+
+/// Per-harness and per-model indexing rules, read from `~/.config/rawlog/config.json`
+/// (or `$RAWLOG_CONFIG`). A missing or malformed file means everything is saved, so the
+/// feature is purely additive. Model keys are `"<agent>:<model>"` and override the
+/// agent-level rule; `exclude_sessions` names individual session ids to never index.
+#[derive(Deserialize, Default)]
+pub struct Config {
+    #[serde(default)]
+    pub default: String,
+    #[serde(default)]
+    pub agents: HashMap<String, String>,
+    #[serde(default)]
+    pub models: HashMap<String, String>,
+    #[serde(default)]
+    pub exclude_sessions: Vec<String>,
+}
+
+impl Config {
+    pub fn load() -> Config {
+        let path = std::env::var_os("RAWLOG_CONFIG")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(".config").join("rawlog").join("config.json"));
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Config>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    /// The mode for one session: model rule, then agent rule, then the default.
+    pub fn mode_for(&self, agent: &str, model: Option<&str>, session: &str) -> Mode {
+        if self.exclude_sessions.iter().any(|s| s == session) {
+            return Mode::Off;
+        }
+        if let Some(model) = model.filter(|m| !m.is_empty())
+            && let Some(m) = self.models.get(&format!("{agent}:{model}"))
+        {
+            return parse_mode(m);
+        }
+        self.agents.get(agent).map_or_else(|| parse_mode(&self.default), |m| parse_mode(m))
     }
 }
 
@@ -189,6 +250,7 @@ pub struct Indexer<'a> {
     log: &'a mut dyn FnMut(String),
     added: HashMap<&'static str, usize>,
     complete: bool,
+    config: Config,
 }
 
 impl Indexer<'_> {
@@ -237,6 +299,13 @@ impl Indexer<'_> {
                 return Ok(());
             }
         };
+        // Config: readonly/off sessions and excluded ids are not indexed, but the cursor
+        // still advances so the source is not re-read on every sync.
+        if self.config.mode_for(agent, batch.meta.model.as_deref(), session) != Mode::Save {
+            set_known(&tx, key, sig, batch.cursor, batch.state.as_deref())?;
+            tx.commit()?;
+            return Ok(());
+        }
         append(&tx, session, agent, &batch.meta, &batch.events)?;
         set_known(&tx, key, sig, batch.cursor, batch.state.as_deref())?;
         tx.commit()?;
@@ -347,7 +416,7 @@ pub fn sync(conn: &mut Connection, deadline: Option<Instant>, log: &mut dyn FnMu
         .prepare("SELECT key, sig, cursor, state FROM sources")?
         .query_map([], |r| Ok((r.get(0)?, Known { sig: r.get(1)?, cursor: r.get(2)?, state: r.get(3)? })))?
         .collect::<rusqlite::Result<HashMap<String, Known>>>()?;
-    let mut ix = Indexer { conn, known, deadline, log, added: HashMap::new(), complete: true };
+    let mut ix = Indexer { conn, known, deadline, log, added: HashMap::new(), complete: true, config: Config::load() };
     type Source = fn(&mut Indexer) -> rusqlite::Result<()>;
     let all: [(&str, Source); 4] = [
         ("claude", sources::claude::sync),

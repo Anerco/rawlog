@@ -97,6 +97,11 @@ struct SessionMeta {
 }
 
 #[derive(Deserialize)]
+struct TurnContext {
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Compacted {
     #[serde(default)]
     message: String,
@@ -113,6 +118,9 @@ fn parse(path: &Path, cursor: i64, state: Option<String>, title: Option<String>)
         match &*l.ty {
             "session_meta" if b.meta.project.is_none() => {
                 b.meta.project = serde_json::from_str::<SessionMeta>(payload.get()).ok().and_then(|m| m.cwd);
+            }
+            "turn_context" if b.meta.model.is_none() => {
+                b.meta.model = serde_json::from_str::<TurnContext>(payload.get()).ok().and_then(|t| t.model);
             }
             "response_item" => {
                 if let Ok(item) = serde_json::from_str::<Value>(payload.get()) {
