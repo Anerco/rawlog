@@ -467,7 +467,14 @@ impl Indexer<'_> {
                 return Ok(());
             }
         };
-        let first_user = batch.events.iter().find(|e| e.kind == "user").map(|e| first_line(&e.text));
+        // A session's title is its first prompt. Once it has stored events — or when it is a
+        // forked/subagent child of an existing session (e.g. a promoted compaction fork whose
+        // first post-fork message is `/compact`) — a user message opening the batch is not its title.
+        let first_user = if has_session(session) || batch.meta.parent.is_some() {
+            None
+        } else {
+            batch.events.iter().find(|e| e.kind == "user").map(|e| first_line(&e.text))
+        };
         // Config: readonly/off/excluded sessions are not indexed, but the cursor still
         // advances so the source is not re-read on every sync.
         if self.config.mode_for_batch(agent, session, &batch.meta, first_user) != Mode::Save {
@@ -612,10 +619,18 @@ pub fn append(tx: &Transaction, session: &str, agent: &str, meta: &Meta, events:
          WHERE id = ?1",
     )?
     .execute((session, seq, first, last))?;
-    let prompt = events.iter().find(|e| e.kind == "user").map(|e| first_line(&e.text));
+    let prompt = events
+        .iter()
+        .find(|e| e.kind == "user")
+        .map(|e| first_line(&e.text))
+        .filter(|p| {
+            !p.is_empty()
+                && !(meta.parent.is_some()
+                    && (p.starts_with("<command-name>") || p.starts_with("<local-command-")))
+        });
     match (&meta.title, prompt) {
         (Some((title, rank)), _) => set_title(tx, session, title, *rank)?,
-        (None, Some(prompt)) if !prompt.is_empty() => set_title(tx, session, prompt, 0)?,
+        (None, Some(prompt)) => set_title(tx, session, prompt, 0)?,
         _ => {
             // Inherit parent session's title for promoted forks and subagents without a user prompt.
             if let Some(parent) = &meta.parent {
@@ -922,6 +937,68 @@ mod tests {
         let meta_ok = Meta { project: Some("/home/aner/app".into()), ..Meta::default() };
         assert_eq!(cfg.mode_for_batch("claude", "s2", &meta_ok, Some("Generate a title for this")), Mode::Off);
         assert_eq!(cfg.mode_for_batch("claude", "s3", &meta_ok, Some("fix the bug")), Mode::Save);
+    }
+
+    #[test]
+    fn exclude_titles_only_match_the_start_of_a_session() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let mut log = |_: String| {};
+        let mut ix = Indexer {
+            conn: &mut conn,
+            known: HashMap::new(),
+            deadline: None,
+            log: &mut log,
+            added: HashMap::new(),
+            complete: true,
+            config: Config { exclude_titles: vec!["<command-name>/compact*".into()], ..Config::default() },
+        };
+        let mut sync = |session: &str, cursor: i64, events: &[(&'static str, &str)]| {
+            let events = events
+                .iter()
+                .map(|&(kind, text)| Ev { ts: None, kind, tool: None, text: text.into() })
+                .collect();
+            ix.ingest(session, 0, session, "claude", |_, _| Ok(Batch { cursor, events, ..Batch::default() })).unwrap();
+        };
+        let compact = "<command-name>/compact</command-name>";
+
+        // A real chat keeps everything logged after a mid-session `/compact`.
+        sync("real", 1, &[("user", "fix the bug"), ("assistant", "done")]);
+        sync("real", 2, &[("user", compact), ("user", "add a feature"), ("assistant", "added")]);
+        // A chat that starts with it is skipped, even if its first batch held no messages.
+        sync("throwaway", 1, &[("user", compact)]);
+        sync("late-throwaway", 1, &[]);
+        sync("late-throwaway", 2, &[("user", compact)]);
+
+        // A promoted compaction fork (`meta.parent = Some(...)`) starts its first post-fork
+        // batch with `/compact` followed by real turns: it must keep all events and inherit
+        // its parent's title instead of being dropped or titled `<command-name>/compact</command-name>`.
+        let fork_events = vec![
+            Ev { ts: None, kind: "user", tool: None, text: compact.into() },
+            Ev { ts: None, kind: "user", tool: None, text: "continue after compaction".into() },
+            Ev { ts: None, kind: "assistant", tool: None, text: "continuing".into() },
+        ];
+        ix.ingest("promoted-fork", 0, "promoted-fork", "claude", |_, _| {
+            Ok(Batch {
+                cursor: 1,
+                events: fork_events,
+                meta: Meta { parent: Some("real".into()), ..Meta::default() },
+                state: None,
+            })
+        })
+        .unwrap();
+
+        let count = |id: &str| -> i64 {
+            conn.query_row("SELECT count(*) FROM events WHERE session_id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(count("real"), 5);
+        assert_eq!(count("throwaway"), 0);
+        assert_eq!(count("late-throwaway"), 0);
+        assert_eq!(count("promoted-fork"), 3);
+        let fork_title: String = conn
+            .query_row("SELECT title FROM sessions WHERE id = 'promoted-fork'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fork_title, "fix the bug");
     }
 
     #[test]
